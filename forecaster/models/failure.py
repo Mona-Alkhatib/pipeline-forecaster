@@ -5,12 +5,8 @@ from pathlib import Path
 
 import numpy as np
 import xgboost as xgb
-from sklearn.metrics import (
-    average_precision_score,
-    brier_score_loss,
-    f1_score,
-    roc_auc_score,
-)
+
+from forecaster.eval import compute_classification
 
 
 class FailureModel:
@@ -54,20 +50,7 @@ class FailureModel:
             eval_set=[(X_val, y_val)],
             verbose=False,
         )
-        proba = self.predict_proba(X_val)
-        pred = (proba >= 0.5).astype(int)
-        # Handle the case where val has only one class (AUC undefined).
-        auc = (
-            float(roc_auc_score(y_val, proba))
-            if len(set(y_val.tolist())) > 1
-            else 0.5
-        )
-        return {
-            "auc_roc": auc,
-            "f1": float(f1_score(y_val, pred, zero_division=0)),
-            "pr_auc": float(average_precision_score(y_val, proba)),
-            "brier": float(brier_score_loss(y_val, proba)),
-        }
+        return compute_classification(y_true=y_val, y_proba=self.predict_proba(X_val))
 
     def predict_proba(self, X: np.ndarray) -> np.ndarray:
         if self._model is None:

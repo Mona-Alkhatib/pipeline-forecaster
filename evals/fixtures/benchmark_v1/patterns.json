@@ -1,0 +1,7 @@
+{
+  "etl_night_slowdown": "ETL DAGs at hours 0-4 are 2\u00d7 slower",
+  "users_dep_failure": "DAGs depending on users table fail 5% more",
+  "sunday_speedup": "Sundays have 10% lower mean runtimes",
+  "big_input_failure": "Inputs > 1M rows fail 3\u00d7 more often",
+  "sql_operator_slowdown": "SQLOperator is 30% slower than BashOperator"
+}

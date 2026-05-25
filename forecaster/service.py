@@ -92,3 +92,60 @@ def build_app(state: ServiceState) -> FastAPI:
         }
 
     return app
+
+
+def load_from_mlflow() -> ServiceState:
+    """Load both Production models from MLflow registry.
+
+    Uses the MLflow 3.x artifact layout: models are stored as directories
+    named after the model (e.g. `runtime/`, `failure/`) — not single `.json`
+    files. Feature pipeline is logged as a regular artifact named
+    `feature_pipeline.pkl`.
+    """
+    import mlflow
+    import mlflow.xgboost
+    from mlflow.tracking import MlflowClient
+
+    from forecaster.features import FeaturePipeline
+    from forecaster.models.failure import FailureModel
+    from forecaster.models.runtime import RuntimeModel
+
+    client = MlflowClient()
+
+    def latest_production(name: str):
+        versions = client.get_latest_versions(name=name, stages=["Production"])
+        if not versions:
+            raise RuntimeError(f"No Production model for '{name}' — run train + promote first")
+        return versions[0]
+
+    rt_v = latest_production("runtime")
+    fl_v = latest_production("failure")
+
+    rt_dir = mlflow.artifacts.download_artifacts(run_id=rt_v.run_id, artifact_path="runtime")
+    fl_dir = mlflow.artifacts.download_artifacts(run_id=fl_v.run_id, artifact_path="failure")
+    fp_path = mlflow.artifacts.download_artifacts(
+        run_id=rt_v.run_id, artifact_path="feature_pipeline.pkl"
+    )
+
+    rt_booster = mlflow.xgboost.load_model(rt_dir)
+    fl_booster = mlflow.xgboost.load_model(fl_dir)
+
+    rt_model = RuntimeModel()
+    rt_model._model = rt_booster  # type: ignore[attr-defined]
+    rt_model.version = rt_v.version  # type: ignore[attr-defined]
+    fl_model = FailureModel()
+    fl_model._model = fl_booster  # type: ignore[attr-defined]
+    fl_model.version = fl_v.version  # type: ignore[attr-defined]
+    fp = FeaturePipeline.load(Path(fp_path))
+
+    return ServiceState(
+        runtime_model=rt_model,
+        failure_model=fl_model,
+        feature_pipeline=fp,
+        actuals_path=Path("actuals.db"),
+    )
+
+
+def app_factory() -> FastAPI:
+    """uvicorn entry point with --factory."""
+    return build_app(load_from_mlflow())

@@ -97,34 +97,34 @@ def train_both(
         mlflow.set_tracking_uri(tracking_uri)
     _ensure_experiment()
 
-    n = len(df)
-    cut = int(n * (1 - val_fraction))
-    train_df, val_df = df.iloc[:cut].reset_index(drop=True), df.iloc[cut:].reset_index(drop=True)
+    cut = int(len(df) * (1 - val_fraction))
+    train_df = df.iloc[:cut].reset_index(drop=True)
+    val_df = df.iloc[cut:].reset_index(drop=True)
 
     fp = FeaturePipeline()
     fp.fit(train_df, train_df["duration_seconds"].to_numpy())
     X_train = fp.transform(train_df)
     X_val = fp.transform(val_df)
 
+    targets = [
+        ("runtime", RuntimeModel, runtime_params or {},
+         train_df["duration_seconds"].to_numpy(),
+         val_df["duration_seconds"].to_numpy()),
+        ("failure", FailureModel, failure_params or {},
+         train_df["failed"].astype(int).to_numpy(),
+         val_df["failed"].astype(int).to_numpy()),
+    ]
+
     out: dict[str, dict[str, Any]] = {}
-    out["runtime"] = _train_one(
-        model_name="runtime",
-        model_class=RuntimeModel,
-        params=runtime_params or {},
-        X_train=X_train,
-        y_train=train_df["duration_seconds"].to_numpy(),
-        X_val=X_val,
-        y_val=val_df["duration_seconds"].to_numpy(),
-        feature_pipeline=fp,
-    )
-    out["failure"] = _train_one(
-        model_name="failure",
-        model_class=FailureModel,
-        params=failure_params or {},
-        X_train=X_train,
-        y_train=train_df["failed"].astype(int).to_numpy(),
-        X_val=X_val,
-        y_val=val_df["failed"].astype(int).to_numpy(),
-        feature_pipeline=fp,
-    )
+    for name, cls, params, y_train, y_val in targets:
+        out[name] = _train_one(
+            model_name=name,
+            model_class=cls,
+            params=params,
+            X_train=X_train,
+            y_train=y_train,
+            X_val=X_val,
+            y_val=y_val,
+            feature_pipeline=fp,
+        )
     return out

@@ -52,14 +52,11 @@ class FeaturePipeline:
         self._fitted = True
 
     def _first_numeric_col(self) -> int:
+        """Column offset where NUMERIC_COLUMNS begin in the transformed matrix."""
         if not self._fitted or self._one_hot_encoder is None:
             return 0
-        return (
-            len(TARGET_ENCODE_COLUMNS)
-            + self._one_hot_encoder.transform(
-                pd.DataFrame([{c: "_" for c in ONE_HOT_COLUMNS}])
-            ).shape[1]
-        )
+        one_hot_width = len(self._one_hot_encoder.get_feature_names_out(ONE_HOT_COLUMNS))
+        return len(TARGET_ENCODE_COLUMNS) + one_hot_width
 
     def transform(self, df: pd.DataFrame) -> np.ndarray:
         if not self._fitted:

@@ -53,16 +53,14 @@ def _train_one(
 ) -> dict[str, Any]:
     with mlflow.start_run(run_name=model_name) as run:
         mlflow.log_param("model", model_name)
-        for k, v in params.items():
-            mlflow.log_param(k, v)
+        mlflow.log_params(params)
 
         t0 = time.perf_counter()
         instance = model_class(**params)
         metrics = instance.fit(X_train, y_train, X_val, y_val)
         elapsed = time.perf_counter() - t0
 
-        for k, v in metrics.items():
-            mlflow.log_metric(k, v)
+        mlflow.log_metrics(metrics)
         mlflow.log_metric("training_seconds", elapsed)
 
         # Log the XGBoost model in MLflow model format so it can be registered.

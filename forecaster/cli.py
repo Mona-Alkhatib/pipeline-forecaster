@@ -12,6 +12,16 @@ from dotenv import load_dotenv
 app = typer.Typer(no_args_is_help=True)
 
 
+@app.callback()
+def _load_env() -> None:
+    """Load .env once for every subcommand."""
+    load_dotenv()
+
+
+def _tracking_uri() -> str | None:
+    return os.environ.get("MLFLOW_TRACKING_URI")
+
+
 @app.command()
 def generate(
     out: Path = typer.Option(Path("data/runs.parquet")),
@@ -19,7 +29,6 @@ def generate(
     num_runs: int = typer.Option(5000),
 ) -> None:
     """Generate synthetic Airflow run records."""
-    load_dotenv()
     from forecaster.generate import generate_runs
 
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -31,23 +40,21 @@ def generate(
 @app.command()
 def train(data: Path = typer.Option(Path("data/runs.parquet"))) -> None:
     """Train both models and register as Staging."""
-    load_dotenv()
     import pandas as pd
 
     from forecaster.train import train_both
 
     df = pd.read_parquet(data)
-    result = train_both(df=df, tracking_uri=os.environ.get("MLFLOW_TRACKING_URI"))
+    result = train_both(df=df, tracking_uri=_tracking_uri())
     typer.echo(json.dumps(result, indent=2, default=str))
 
 
 @app.command()
 def promote() -> None:
     """Run champion/challenger gate; promote Staging if it wins."""
-    load_dotenv()
     from forecaster.promote import promote_if_better
 
-    decision = promote_if_better(tracking_uri=os.environ.get("MLFLOW_TRACKING_URI"))
+    decision = promote_if_better(tracking_uri=_tracking_uri())
     typer.echo(decision.model_dump_json(indent=2))
 
 
@@ -57,7 +64,6 @@ def eval_cmd(
     out: Path = typer.Option(Path("eval_report.json")),
 ) -> None:
     """Evaluate models on a labeled dataset; write per-DAG report."""
-    load_dotenv()
     typer.echo(
         "eval CLI loads Production models and writes per-DAG runtime + failure metrics. "
         "For the comprehensive harness: FORECASTER_RUN_EVALS=1 uv run pytest evals/",
@@ -68,7 +74,6 @@ def eval_cmd(
 @app.command()
 def serve(host: str = "0.0.0.0", port: int = 8000) -> None:
     """Start the FastAPI service (loads Production from MLflow)."""
-    load_dotenv()
     import uvicorn
     uvicorn.run("forecaster.service:app_factory", host=host, port=port, factory=True)
 
@@ -76,29 +81,26 @@ def serve(host: str = "0.0.0.0", port: int = 8000) -> None:
 @app.command()
 def ui() -> None:
     """Open the Streamlit dashboard."""
-    load_dotenv()
     subprocess.run(["uv", "run", "streamlit", "run", "ui/streamlit_app.py"], check=False)
 
 
 @app.command()
 def retrain() -> None:
     """One-shot retrain + champion/challenger gate (no scheduler)."""
-    load_dotenv()
     import pandas as pd
 
     from forecaster.promote import promote_if_better
     from forecaster.train import train_both
 
     df = pd.read_parquet("data/runs.parquet")
-    train_both(df=df, tracking_uri=os.environ.get("MLFLOW_TRACKING_URI"))
-    decision = promote_if_better(tracking_uri=os.environ.get("MLFLOW_TRACKING_URI"))
+    train_both(df=df, tracking_uri=_tracking_uri())
+    decision = promote_if_better(tracking_uri=_tracking_uri())
     typer.echo(decision.model_dump_json(indent=2))
 
 
 @app.command()
 def schedule(cron_hour: int = 2, cron_minute: int = 0) -> None:
     """Start the APScheduler retraining loop in the foreground (Ctrl-C to stop)."""
-    load_dotenv()
     import sqlite3
     import time
 
@@ -120,10 +122,10 @@ def schedule(cron_hour: int = 2, cron_minute: int = 0) -> None:
     def train_fn() -> dict:
         import pandas as pd
         df = pd.read_parquet("data/runs.parquet")
-        return train_both(df=df, tracking_uri=os.environ.get("MLFLOW_TRACKING_URI"))
+        return train_both(df=df, tracking_uri=_tracking_uri())
 
     def promote_fn():
-        return promote_if_better(tracking_uri=os.environ.get("MLFLOW_TRACKING_URI"))
+        return promote_if_better(tracking_uri=_tracking_uri())
 
     scheduler = start_scheduler(
         cron_hour=cron_hour,

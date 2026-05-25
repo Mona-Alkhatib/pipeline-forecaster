@@ -1,0 +1,15 @@
+.superpowers/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.env
+mlruns.db
+mlruns/
+mlartifacts/
+actuals.db
+data/
+/models/
+*.parquet
+!evals/fixtures/**/*.parquet

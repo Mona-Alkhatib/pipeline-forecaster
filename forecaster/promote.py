@@ -27,35 +27,27 @@ def decide_promotion(
 
     Returns a PromotionDecision with `promoted` and per-target reasons.
     """
-    reasons: dict[str, str] = {}
-
     if champion is None:
-        reasons["runtime"] = "no_champion"
-        reasons["failure"] = "no_champion"
         return PromotionDecision(
             promoted=True,
-            reasons=reasons,
+            reasons={"runtime": "no_champion", "failure": "no_champion"},
             champion_metrics={},
             challenger_metrics=challenger,
         )
 
     rt_pass = challenger["runtime_rmse"] <= champion["runtime_rmse"] * (1 - TOLERANCE_RUNTIME)
-    if rt_pass:
-        reasons["runtime"] = "passed"
-    else:
-        reasons["runtime"] = (
+    fl_pass = challenger["failure_f1"] >= champion["failure_f1"] + TOLERANCE_FAILURE
+
+    reasons = {
+        "runtime": "passed" if rt_pass else (
             f"rmse {challenger['runtime_rmse']:.2f} not <= "
             f"{champion['runtime_rmse']:.2f} * {1 - TOLERANCE_RUNTIME}"
-        )
-
-    fl_pass = challenger["failure_f1"] >= champion["failure_f1"] + TOLERANCE_FAILURE
-    if fl_pass:
-        reasons["failure"] = "passed"
-    else:
-        reasons["failure"] = (
+        ),
+        "failure": "passed" if fl_pass else (
             f"f1 {challenger['failure_f1']:.3f} not >= "
             f"{champion['failure_f1']:.3f} + {TOLERANCE_FAILURE}"
-        )
+        ),
+    }
 
     return PromotionDecision(
         promoted=rt_pass and fl_pass,
@@ -101,9 +93,9 @@ def promote_if_better(*, tracking_uri: str | None = None) -> PromotionDecision:
 
     decision = decide_promotion(champion=champion, challenger=challenger)
 
-    if decision.promoted:
-        for name in ("runtime", "failure"):
-            staging = client.get_latest_versions(name=name, stages=["Staging"])[0]
+    for name in ("runtime", "failure"):
+        staging = client.get_latest_versions(name=name, stages=["Staging"])[0]
+        if decision.promoted:
             client.transition_model_version_stage(
                 name=name,
                 version=staging.version,
@@ -113,9 +105,7 @@ def promote_if_better(*, tracking_uri: str | None = None) -> PromotionDecision:
             client.set_model_version_tag(
                 name=name, version=staging.version, key="promoted", value="true"
             )
-    else:
-        for name in ("runtime", "failure"):
-            staging = client.get_latest_versions(name=name, stages=["Staging"])[0]
+        else:
             client.set_model_version_tag(
                 name=name,
                 version=staging.version,

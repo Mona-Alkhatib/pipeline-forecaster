@@ -11,56 +11,58 @@ Deterministic given a seed.
 """
 from __future__ import annotations
 
+from typing import NamedTuple
+
 import numpy as np
 import pandas as pd
 
-DAG_DEFINITIONS = [
-    # (dag_id, [task_ids], baseline_duration_sec, baseline_failure_rate, depends_on_users)
-    ("user_etl", ["extract", "transform", "load"], 120.0, 0.02, True),
-    ("orders_etl", ["extract", "transform", "load"], 180.0, 0.03, False),
-    ("events_etl", ["consume", "aggregate"], 90.0, 0.04, False),
-    ("payments_summary", ["compute"], 60.0, 0.02, False),
-    ("dim_users", ["build"], 30.0, 0.01, True),
-    ("fct_revenue", ["build"], 240.0, 0.05, False),
-    ("ml_features", ["build_features"], 300.0, 0.06, True),
-    ("ml_train", ["train"], 600.0, 0.08, False),
-    ("alerting", ["fire_alerts"], 15.0, 0.01, False),
-    ("data_quality", ["check"], 45.0, 0.02, False),
+from forecaster.models_types import OperatorType
+
+
+class DagDefinition(NamedTuple):
+    dag_id: str
+    task_ids: list[str]
+    base_duration_seconds: float
+    base_failure_rate: float
+    depends_on_users: bool
+
+
+DAG_DEFINITIONS: list[DagDefinition] = [
+    DagDefinition("user_etl", ["extract", "transform", "load"], 120.0, 0.02, True),
+    DagDefinition("orders_etl", ["extract", "transform", "load"], 180.0, 0.03, False),
+    DagDefinition("events_etl", ["consume", "aggregate"], 90.0, 0.04, False),
+    DagDefinition("payments_summary", ["compute"], 60.0, 0.02, False),
+    DagDefinition("dim_users", ["build"], 30.0, 0.01, True),
+    DagDefinition("fct_revenue", ["build"], 240.0, 0.05, False),
+    DagDefinition("ml_features", ["build_features"], 300.0, 0.06, True),
+    DagDefinition("ml_train", ["train"], 600.0, 0.08, False),
+    DagDefinition("alerting", ["fire_alerts"], 15.0, 0.01, False),
+    DagDefinition("data_quality", ["check"], 45.0, 0.02, False),
 ]
 
-OPERATOR_TYPES = [
-    "BashOperator",
-    "PythonOperator",
-    "SQLOperator",
-    "SparkSubmitOperator",
-    "KubernetesPodOperator",
-]
+OPERATOR_TYPES: list[str] = [op.value for op in OperatorType]
 
-OPERATOR_RUNTIME_MULTIPLIER = {
-    "BashOperator": 1.0,
-    "PythonOperator": 1.1,
-    "SQLOperator": 1.3,           # planted pattern 5
-    "SparkSubmitOperator": 1.5,
-    "KubernetesPodOperator": 1.2,
+OPERATOR_RUNTIME_MULTIPLIER: dict[str, float] = {
+    OperatorType.BASH.value: 1.0,
+    OperatorType.PYTHON.value: 1.1,
+    OperatorType.SQL.value: 1.3,           # planted pattern 5
+    OperatorType.SPARK.value: 1.5,
+    OperatorType.K8S.value: 1.2,
 }
 
 
-def _sample_run(
-    rng: np.random.Generator,
-    dag_def: tuple,
-) -> dict:
-    dag_id, task_ids, base_dur, base_fail, depends_on_users = dag_def
-    task_id = rng.choice(task_ids)
+def _sample_run(rng: np.random.Generator, dag_def: DagDefinition) -> dict:
+    task_id = rng.choice(dag_def.task_ids)
     operator = rng.choice(OPERATOR_TYPES)
     start_hour = int(rng.integers(0, 24))
     day_of_week = int(rng.integers(0, 7))
     upstream_count = int(rng.integers(0, 10))
     input_row_count = int(rng.lognormal(mean=10.0, sigma=1.8))  # ~1k-10M
 
-    duration = base_dur
+    duration = dag_def.base_duration_seconds
 
     # Pattern 1: ETL at night 2× slower
-    if dag_id.endswith("_etl") and 0 <= start_hour <= 4:
+    if dag_def.dag_id.endswith("_etl") and 0 <= start_hour <= 4:
         duration *= 2.0
 
     # Pattern 3: Sundays 10% lower runtime
@@ -73,9 +75,9 @@ def _sample_run(
     # General noise
     duration *= rng.lognormal(mean=0.0, sigma=0.15)
 
-    failure_prob = base_fail
+    failure_prob = dag_def.base_failure_rate
     # Pattern 2: depends_on_users adds 5% failure
-    if depends_on_users:
+    if dag_def.depends_on_users:
         failure_prob += 0.05
     # Pattern 4: big inputs fail 3× more
     if input_row_count > 1_000_000:
@@ -88,7 +90,7 @@ def _sample_run(
         duration *= rng.uniform(0.1, 0.7)
 
     return {
-        "dag_id": dag_id,
+        "dag_id": dag_def.dag_id,
         "task_id": task_id,
         "operator_type": operator,
         "start_hour": start_hour,
@@ -102,8 +104,8 @@ def _sample_run(
 
 def generate_runs(*, seed: int, num_runs: int = 5000) -> pd.DataFrame:
     rng = np.random.default_rng(seed)
-    rows = []
-    for _ in range(num_runs):
-        dag_def = DAG_DEFINITIONS[int(rng.integers(0, len(DAG_DEFINITIONS)))]
-        rows.append(_sample_run(rng, dag_def))
+    rows = [
+        _sample_run(rng, DAG_DEFINITIONS[int(rng.integers(0, len(DAG_DEFINITIONS)))])
+        for _ in range(num_runs)
+    ]
     return pd.DataFrame(rows)

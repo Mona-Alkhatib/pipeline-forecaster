@@ -112,24 +112,22 @@ def load_from_mlflow() -> ServiceState:
             raise RuntimeError(f"No Production model for '{name}' — run train + promote first")
         return versions[0]
 
-    rt_v = latest_production("runtime")
-    fl_v = latest_production("failure")
+    def load_wrapper(wrapper_cls, name: str):
+        version = latest_production(name)
+        artifact_dir = mlflow.artifacts.download_artifacts(
+            run_id=version.run_id, artifact_path=name
+        )
+        wrapper = wrapper_cls()
+        wrapper._model = mlflow.xgboost.load_model(artifact_dir)  # type: ignore[attr-defined]
+        wrapper.version = version.version  # type: ignore[attr-defined]
+        return wrapper, version
 
-    rt_dir = mlflow.artifacts.download_artifacts(run_id=rt_v.run_id, artifact_path="runtime")
-    fl_dir = mlflow.artifacts.download_artifacts(run_id=fl_v.run_id, artifact_path="failure")
+    rt_model, rt_v = load_wrapper(RuntimeModel, "runtime")
+    fl_model, _ = load_wrapper(FailureModel, "failure")
+
     fp_path = mlflow.artifacts.download_artifacts(
         run_id=rt_v.run_id, artifact_path="feature_pipeline.pkl"
     )
-
-    rt_booster = mlflow.xgboost.load_model(rt_dir)
-    fl_booster = mlflow.xgboost.load_model(fl_dir)
-
-    rt_model = RuntimeModel()
-    rt_model._model = rt_booster  # type: ignore[attr-defined]
-    rt_model.version = rt_v.version  # type: ignore[attr-defined]
-    fl_model = FailureModel()
-    fl_model._model = fl_booster  # type: ignore[attr-defined]
-    fl_model.version = fl_v.version  # type: ignore[attr-defined]
     fp = FeaturePipeline.load(Path(fp_path))
 
     return ServiceState(

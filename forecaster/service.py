@@ -20,23 +20,32 @@ class ServiceState:
     actuals_path: Path | None = None
 
 
-def _ensure_actuals_table(path: Path) -> None:
-    con = sqlite3.connect(str(path))
-    try:
+_ACTUALS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS actuals (
+    ts INTEGER DEFAULT (strftime('%s','now')),
+    dag_id TEXT,
+    task_id TEXT,
+    actual_duration_seconds REAL,
+    actual_failed INTEGER
+)
+"""
+
+
+def _insert_actual(path: Path, payload: dict) -> None:
+    """Open SQLite, ensure the table exists, and insert one row."""
+    with sqlite3.connect(str(path)) as con:
+        con.execute(_ACTUALS_SCHEMA)
         con.execute(
-            """
-            CREATE TABLE IF NOT EXISTS actuals (
-                ts INTEGER DEFAULT (strftime('%s','now')),
-                dag_id TEXT,
-                task_id TEXT,
-                actual_duration_seconds REAL,
-                actual_failed INTEGER
-            )
-            """
+            "INSERT INTO actuals (dag_id, task_id, actual_duration_seconds, actual_failed) "
+            "VALUES (?, ?, ?, ?)",
+            (
+                payload.get("dag_id"),
+                payload.get("task_id"),
+                payload.get("actual_duration_seconds"),
+                int(bool(payload.get("actual_failed"))),
+            ),
         )
         con.commit()
-    finally:
-        con.close()
 
 
 def build_app(state: ServiceState) -> FastAPI:
@@ -66,22 +75,7 @@ def build_app(state: ServiceState) -> FastAPI:
     def log_actual(payload: dict) -> dict[str, str]:
         if state.actuals_path is None:
             return {"status": "no_log_configured"}
-        _ensure_actuals_table(state.actuals_path)
-        con = sqlite3.connect(str(state.actuals_path))
-        try:
-            con.execute(
-                "INSERT INTO actuals (dag_id, task_id, actual_duration_seconds, actual_failed) "
-                "VALUES (?, ?, ?, ?)",
-                (
-                    payload.get("dag_id"),
-                    payload.get("task_id"),
-                    payload.get("actual_duration_seconds"),
-                    int(bool(payload.get("actual_failed"))),
-                ),
-            )
-            con.commit()
-        finally:
-            con.close()
+        _insert_actual(state.actuals_path, payload)
         return {"status": "logged"}
 
     @app.get("/admin/registry")
